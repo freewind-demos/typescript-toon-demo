@@ -1,8 +1,15 @@
 import { decode, encode } from '@toon-format/toon'
+import { getEncoding } from 'js-tiktoken'
 
 type JsonPrimitive = string | number | boolean | null
 type JsonValue = JsonPrimitive | JsonObject | JsonValue[]
 type JsonObject = { [key: string]: JsonValue }
+type FlatRow = Record<string, JsonPrimitive>
+
+const tokenEncoder = getEncoding('o200k_base')
+
+const isJsonPrimitive = (value: JsonValue): value is JsonPrimitive =>
+  value === null || ['string', 'number', 'boolean'].includes(typeof value)
 
 const flatRows = {
   employees: [
@@ -47,7 +54,7 @@ const flattenObject = (
   return Object.entries(value).reduce<Record<string, JsonPrimitive>>((acc, [key, child]) => {
     const nextPath = prefix ? `${prefix}.${key}` : key
 
-    if (child === null || ['string', 'number', 'boolean'].includes(typeof child)) {
+    if (isJsonPrimitive(child)) {
       acc[nextPath] = child
       return acc
     }
@@ -56,7 +63,7 @@ const flattenObject = (
       throw new Error(`暂不支持数组字段扁平化: ${nextPath}`)
     }
 
-    Object.assign(acc, flattenObject(child, nextPath))
+    Object.assign(acc, flattenObject(child as JsonObject, nextPath))
     return acc
   }, {})
 }
@@ -64,6 +71,26 @@ const flattenObject = (
 const flattenNestedRows = (data: typeof nestedRows) => ({
   orders: data.orders.map((row) => flattenObject(row))
 })
+
+const countTokens = (text: string) => tokenEncoder.encode(text).length
+
+const primitiveToCell = (value: JsonPrimitive) => {
+  if (value === null) return 'null'
+  return String(value)
+}
+
+const toTsv = (rows: FlatRow[]) => {
+  const fields = Object.keys(rows[0] ?? {})
+  const header = fields.join('\t')
+  const lines = rows.map((row) => fields.map((field) => primitiveToCell(row[field])).join('\t'))
+  return [header, ...lines].join('\n')
+}
+
+const printVariant = (title: string, text: string) => {
+  console.log(`\n--- ${title} ---`)
+  console.log(text)
+  console.log(`chars=${text.length}, tokens=${countTokens(text)}`)
+}
 
 const collectFieldPaths = (value: JsonValue, prefix = ''): string[] => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -118,3 +145,15 @@ const printDemo = (title: string, data: JsonObject) => {
 printDemo('场景1: 单层列式对象', flatRows)
 printDemo('场景2A: 嵌套对象，直接 encode', nestedRows)
 printDemo('场景2B: 嵌套对象，扁平化后 encode', flattenNestedRows(nestedRows))
+
+const flatOrders = flattenNestedRows(nestedRows).orders
+const toonFlatComma = encode({ orders: flatOrders })
+const toonFlatTab = encode({ orders: flatOrders }, { delimiter: '\t' })
+const tsv = toTsv(flatOrders)
+const compactJson = JSON.stringify(flatOrders)
+
+console.log('\n=== 场景2C: 更省 token 的写法对比 ===')
+printVariant('TOON 扁平 + comma', toonFlatComma)
+printVariant('TOON 扁平 + tab', toonFlatTab)
+printVariant('TSV 仅表头+数据', tsv)
+printVariant('JSON compact 仅 rows', compactJson)
