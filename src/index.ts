@@ -40,6 +40,31 @@ const nestedRows = {
   ]
 } satisfies JsonObject
 
+const flattenObject = (
+  value: JsonObject,
+  prefix = ''
+): Record<string, JsonPrimitive> => {
+  return Object.entries(value).reduce<Record<string, JsonPrimitive>>((acc, [key, child]) => {
+    const nextPath = prefix ? `${prefix}.${key}` : key
+
+    if (child === null || ['string', 'number', 'boolean'].includes(typeof child)) {
+      acc[nextPath] = child
+      return acc
+    }
+
+    if (Array.isArray(child)) {
+      throw new Error(`暂不支持数组字段扁平化: ${nextPath}`)
+    }
+
+    Object.assign(acc, flattenObject(child, nextPath))
+    return acc
+  }, {})
+}
+
+const flattenNestedRows = (data: typeof nestedRows) => ({
+  orders: data.orders.map((row) => flattenObject(row))
+})
+
 const collectFieldPaths = (value: JsonValue, prefix = ''): string[] => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return prefix ? [prefix] : []
@@ -86,8 +111,10 @@ const printDemo = (title: string, data: JsonObject) => {
   }
   console.log('\nTOON 输出:')
   console.log(toon)
+  console.log('\nTOON 长度:', toon.length)
   console.log('\nRound-trip 一致:', JSON.stringify(restored) === JSON.stringify(data))
 }
 
 printDemo('场景1: 单层列式对象', flatRows)
-printDemo('场景2: 某字段为嵌套对象', nestedRows)
+printDemo('场景2A: 嵌套对象，直接 encode', nestedRows)
+printDemo('场景2B: 嵌套对象，扁平化后 encode', flattenNestedRows(nestedRows))
